@@ -49,6 +49,20 @@
 
 tela 本体与模型权重都不入库，统一放在仓库根目录的 `runtime/tela`（已在 `.gitignore` 中忽略）。
 
+### 同步上游
+
+本仓库 fork 自 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)。上游更新后按下面步骤合并，**不要用 rebase**，会改写已推送的历史：
+
+```bash
+git fetch upstream
+git log --oneline HEAD..upstream/main   # 看上游新增了什么
+git merge upstream/main                 # 冲突时手工解决后 git add 并提交
+pnpm install                            # 上游可能新增依赖
+git push origin main
+```
+
+冲突通常出现在 `README.md`、`CHANGELOG.md` 和改过的配置页文件，处理原则是上游新功能与 tela 改动都保留。
+
 ### 前置条件
 
 - Windows 或 Linux，NVIDIA RTX 30 / 40 / 50 系列（`sm_86` / `sm_89` / `sm_120`）
