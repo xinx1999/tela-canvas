@@ -29,6 +29,71 @@
 >
 > 如果你需要稳定维护自己的分支，建议自行 fork 后独立开发。二次开发与 PR 请保留原作者信息和前端页面标识。
 
+## 本分支新增：接入 tela 本地推理引擎
+
+> 本仓库 fork 自 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)，保留原项目名称、Logo、界面标识与 MIT 许可证，仅在调用协议层增加了对 [sfumato-ai/tela](https://github.com/sfumato-ai/tela) 的支持。原作者信息与页面标识未做改动。
+
+[tela](https://github.com/sfumato-ai/tela) 是 MiniMax-H3 的 C++20/CUDA 推理引擎，单张 NVIDIA RTX 30/40/50 显卡即可本地出图、出带音频的视频，并支持串联放大。接入后画布可以完全脱离云端 API，本机出片。
+
+### 新增内容
+
+| 文件 | 作用 |
+| --- | --- |
+| `packages/model-runtime/src/call-scripts/tela.ts` | 三个内置调用脚本：生图、视频、视频 + 2× 放大 |
+| `packages/model-runtime/src/call-scripts/builtin.ts` | 注册上述脚本 |
+| `packages/workbench/public/icons/tela.svg` | 脚本图标 |
+| `scripts/tela-up.ps1` | 一键拉起 tela 服务、本地代理与画布前端 |
+
+### 前置条件
+
+- Windows 或 Linux，NVIDIA RTX 30 / 40 / 50 系列（`sm_86` / `sm_89` / `sm_120`）
+- 已安装 tela 并下载权重，`tela doctor` 能列出模型
+- Node 22+，`ffmpeg` / `ffprobe` 在 `PATH` 中
+
+### 安装依赖（Windows 注意事项）
+
+```powershell
+npm_config_registry=https://registry.npmmirror.com pnpm install --filter "@infinite-canvas/web..." --config.node-linker=hoisted
+```
+
+- npm 官方源在部分网络下不可达，建议改用镜像。
+- Windows 上默认的符号链接方式容易报 `ERR_PNPM_EBUSY`，用 `node-linker=hoisted` 走扁平目录可绕开。
+- 仓库声明 `packageManager: pnpm@12.6.0`，本机 pnpm 版本较低时加 `--config.manage-package-manager-versions=false`，否则它会去下载托管版本并因路径问题启动失败。
+
+### 启动
+
+```powershell
+# 仓库根目录；可用 -Checkpoint / -TelaExe / -Models 覆盖默认值
+powershell -ExecutionPolicy Bypass -File scripts/tela-up.ps1
+```
+
+脚本会打开三个窗口：tela 服务（默认 `127.0.0.1:8765`）、本地代理（`127.0.0.1:23210`）、画布前端（`127.0.0.1:3100`）。
+
+### 画布内配置
+
+在「配置」里新增一个渠道：
+
+| 配置项 | 值 |
+| --- | --- |
+| 服务地址 | `http://127.0.0.1:8765` |
+| 密钥 | 本地未启用鉴权时随便填；启用后填 `TELA_API_KEY` 的值 |
+| 本地代理 | `http://127.0.0.1:23210`，**必须打开开关**，否则浏览器会被 CORS 拦 |
+| 模型名 | 与 `tela doctor` 列出的文件名一致，如 `minimax-h3-fl2va-int4.safetensors` |
+| 调用脚本 | 生图选「tela 本地生图」，视频选「tela 本地视频」或「tela 视频（2× 放大）」 |
+
+### 与通用 OpenAI 协议的差别
+
+- **帧数自动换算**：MiniMax-H3 只接受 `17k+5` 帧（24fps），脚本按 `3s→73`、`5s→124`、`10s→243`、`15s→362` 换算，避免服务端静默改写时长。
+- **参考图顺序**：第一张参考图作为主图，其余按 `ref` 追加，顺序即提示词里 `<Picture K>` 的编号。
+- **串联放大**：「tela 视频（2× 放大）」会在生成后接 SeedVR2 做 2× 放大，需本机已放置 seedvr2 权重。
+- **稀疏注意力**：脚本内固定传 `spark=on`，长视频与高分图更省显存。
+
+### 已知限制
+
+- 图片接口是同步的，大图生成期间没有进度回调，界面只显示等待状态；视频接口走异步任务，可轮询到真实进度。
+- 单卡串行执行：同时提交多个任务会排队，`10 秒视频约需 9 分钟`（RTX 5060 8GB 实测），提交前请留意耗时。
+- 切换模型会让 tela 重新加载权重（约 4–6 秒），显存较小的卡无法同时常驻多个模型。
+
 ## 赞助商
 
 <table>
