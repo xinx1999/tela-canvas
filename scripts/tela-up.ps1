@@ -3,14 +3,13 @@
 
     用法（在仓库根目录）：
         powershell -ExecutionPolicy Bypass -File scripts/tela-up.ps1
-        powershell -ExecutionPolicy Bypass -File scripts/tela-up.ps1 -Checkpoint minimax-h3-image-int4.safetensors
+        powershell -ExecutionPolicy Bypass -File scripts/tela-up.ps1 -Profile int8
 
-    四个进程分别在独立窗口启动，关掉窗口即停止对应服务。
+    运行时服务、代理和画布在独立窗口启动；tela 由运行时服务托管，可在画布里切换档位。
 #>
 param(
-    [string]$Checkpoint = "minimax-h3-fl2va-int4.safetensors",
-    [string]$Lora = "minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors:1.0:branch",
-    [string]$TextEncoder = "qwen3vl_32b_minimax_h3_int4.safetensors",
+    [ValidateSet("int4", "int8")]
+    [string]$Profile = "int4",
     [string]$RuntimeRoot = "",
     [string]$TelaExe = "",
     [int]$TelaPort = 8765,
@@ -43,23 +42,28 @@ if (-not (Test-Path $TelaExe)) {
     exit 0
 }
 
-# 1. 运行时服务：设置页靠它安装升级 tela、下载模型。
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "node '$root\apps\tela-runtime\server.mjs' --port $RuntimePort --root '$RuntimeRoot'"
+# 1. 运行时服务：安装升级 tela、下载模型，并托管 tela serve 进程。
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "node '$root\apps\tela-runtime\server.mjs' --port $RuntimePort --tela-port $TelaPort --root '$RuntimeRoot'"
 
-# 2. tela serve：图片与视频共用同一个常驻进程，切模型由请求里的 model 字段决定。
-$telaArgs = @(
-    "serve",
-    "--checkpoint", $Checkpoint,
-    "--spark", "on",
-    "--quant", "text=w4a8",
-    "--text-encoder", $TextEncoder,
-    "--listen", "127.0.0.1:$TelaPort"
-)
-if ($Lora -and $Lora -ne "none") {
-    $telaArgs += @("--lora", $Lora)
+# 2. tela serve：交给运行时服务启动，画布里可以随时切换 INT4 / INT8 档位。
+# 运行时服务刚启动需要一点时间，这里轮询到它可用再请求。
+$runtimeReady = $false
+for ($i = 0; $i -lt 60; $i++) {
+    try {
+        Invoke-RestMethod -Uri "http://127.0.0.1:$RuntimePort/api/status" -TimeoutSec 2 | Out-Null
+        $runtimeReady = $true
+        break
+    } catch {
+        Start-Sleep -Milliseconds 500
+    }
 }
-$telaCmd = "`$env:TELA_MODELS='$models'; `$env:TELA_CACHE='$cache'; & '$TelaExe' $($telaArgs -join ' ')"
-Start-Process powershell -ArgumentList "-NoExit", "-Command", $telaCmd
+if ($runtimeReady) {
+    $body = @{ profile = $Profile } | ConvertTo-Json
+    Invoke-RestMethod -Uri "http://127.0.0.1:$RuntimePort/api/tela/serve" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 15 | Out-Null
+    Write-Host "已请求启动 tela（$Profile），模型加载需要一些时间。"
+} else {
+    Write-Host "运行时服务未就绪，跳过启动 tela；可在画布「配置 -> tela 运行时」手动选择档位。"
+}
 
 # 3. 本地代理：浏览器直连 tela 会被 CORS 拦，所有模型请求先经这里转发。
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "node '$root\apps\proxy\index.js' --port $ProxyPort"
@@ -68,14 +72,14 @@ Start-Process powershell -ArgumentList "-NoExit", "-Command", "node '$root\apps\
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "& '$root\node_modules\.bin\vite.cmd' --host 127.0.0.1 --port $WebPort" -WorkingDirectory "$root\apps\web"
 
 Write-Host ""
-Write-Host "已启动四个进程："
+Write-Host "已启动："
 Write-Host "  运行时服务   http://127.0.0.1:$RuntimePort"
-Write-Host "  tela serve   http://127.0.0.1:$TelaPort   (checkpoint: $Checkpoint)"
+Write-Host "  tela serve   http://127.0.0.1:$TelaPort   (档位: $Profile)"
 Write-Host "  本地代理     http://127.0.0.1:$ProxyPort"
 Write-Host "  画布         http://127.0.0.1:$WebPort"
 Write-Host ""
 Write-Host "首次使用请在画布「配置」里："
-Write-Host "  1) tela 运行时 -> 安装 tela、下载模型"
+Write-Host "  1) tela 运行时 -> 安装 tela、下载模型，并可切换 INT4 / INT8 档位"
 Write-Host "  2) 渠道 -> 服务地址 http://127.0.0.1:$TelaPort"
 Write-Host "  3) 本地代理 -> http://127.0.0.1:$ProxyPort 并打开开关"
 Write-Host "  4) 调用脚本选「tela 本地生图」或「tela 本地视频」"

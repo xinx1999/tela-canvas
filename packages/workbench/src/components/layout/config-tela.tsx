@@ -1,15 +1,50 @@
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { AlertTriangle, CheckCircle2, Cpu, Download, HardDrive, LoaderCircle, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 
 /**
  * 本地运行时服务的地址。它由 apps/tela-runtime/server.mjs 提供，
  * 负责 tela 的安装升级与模型下载——浏览器自己写不了磁盘，这些事必须交给本机进程。
  */
 const RUNTIME_URL = "http://127.0.0.1:23211";
+const TELA_BASE_URL = "http://127.0.0.1:8765";
+
+/**
+ * 档位对应的渠道模型。INT8 没有生图权重，生图仍用 INT4；
+ * 切换档位后同步渠道，避免请求的模型和启动的权重不一致。
+ */
+const PROFILE_MODELS: Record<string, { name: string; capability: "image" | "video"; scriptId: string }[]> = {
+    int4: [
+        { name: "minimax-h3-image-int4.safetensors", capability: "image", scriptId: "tela-image" },
+        { name: "minimax-h3-fl2va-int4.safetensors", capability: "video", scriptId: "tela-video" },
+        { name: "minimax-h3-ref2va-int4.safetensors", capability: "video", scriptId: "tela-video" },
+    ],
+    int8: [
+        { name: "minimax-h3-image-int4.safetensors", capability: "image", scriptId: "tela-image" },
+        { name: "minimax_h3_fl2va_pruned_int8_convrot.safetensors", capability: "video", scriptId: "tela-video" },
+        { name: "minimax_h3_ref2va_pruned_int8_convrot.safetensors", capability: "video", scriptId: "tela-video" },
+    ],
+};
+
+/** 只替换 tela 本地渠道的模型列表，其他渠道不动。 */
+async function syncTelaChannel(profile: string) {
+    const models = PROFILE_MODELS[profile];
+    if (!models) return;
+    const channels = useConfigStore.getState().config.channels;
+    const tela = channels.find((channel) => channel.baseUrl.replace(/\/+$/, "") === TELA_BASE_URL);
+    if (!tela) return;
+    // 旧模型名在新档位里不存在，先清空选择，由 updateChannels 重新挑默认模型。
+    useConfigStore.setState((state) => ({ config: { ...state.config, imageModel: "", videoModel: "" } }));
+    await updateChannels(channels.map((channel) => channel.id === tela.id
+        ? { ...channel, groups: channel.groups.map((group) => ({ ...group, models })) }
+        : channel));
+}
 
 type TelaState = {
     installed: boolean;
@@ -48,6 +83,19 @@ type RuntimeTask = {
     error: string | null;
 };
 
+type ServeSettings = { profile: string; preset: string; vramBudget: string; ramBudget: string; spillDir: string };
+
+type ServePayload = {
+    port: number;
+    profiles: { id: string; label: string }[];
+    presets: { id: string; label: string }[];
+    settings: ServeSettings;
+    serve: { settings: ServeSettings; status: "stopped" | "loading" | "ready" | "failed"; error: string | null; startedAt: number | null };
+};
+
+const VRAM_OPTIONS = ["auto", "3gb", "4gb", "6gb", "8gb", "12gb", "16gb", "24gb"];
+const RAM_OPTIONS = ["auto", "8gb", "12gb", "16gb", "24gb", "32gb"];
+
 const DIR_LABELS: Record<string, string> = {
     diffusion_models: "扩散模型（DiT）",
     text_encoders: "文本编码器",
@@ -69,6 +117,8 @@ const percent = (task: RuntimeTask) => {
 export function ConfigTela({ signal }: { signal: AbortSignal }) {
     const [status, setStatus] = useState<RuntimeStatus | null>(null);
     const [tasks, setTasks] = useState<RuntimeTask[]>([]);
+    const [serve, setServe] = useState<ServePayload | null>(null);
+    const [draft, setDraft] = useState<ServeSettings | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState<string | null>(null);
@@ -102,9 +152,30 @@ export function ConfigTela({ signal }: { signal: AbortSignal }) {
         }
     }, [request, signal]);
 
+    const loadServe = useCallback(async () => {
+        try {
+            const payload = (await request("/api/tela/serve")) as ServePayload;
+            if (!signal.aborted) {
+                setServe(payload);
+                setDraft(current => current ?? payload.settings);
+            }
+        } catch {
+            // 运行时服务还没起来时保持原状。
+        }
+    }, [request, signal]);
+
     useEffect(() => {
         void loadStatus();
-    }, [loadStatus]);
+        void loadServe();
+    }, [loadStatus, loadServe]);
+
+    // 切换档位后 tela 要重新加载权重，加载期间轮询状态。
+    const loadingServe = serve?.serve.status === "loading";
+    useEffect(() => {
+        if (!loadingServe || signal.aborted) return;
+        const timer = window.setInterval(() => void loadServe(), 2000);
+        return () => window.clearInterval(timer);
+    }, [loadingServe, loadServe, signal]);
 
     // 有任务在跑时轮询进度，任务结束后刷新一次清单。
     const running = tasks.some(task => task.status === "running");
@@ -139,6 +210,21 @@ export function ConfigTela({ signal }: { signal: AbortSignal }) {
             const list = (await request("/api/tasks")) as { tasks: RuntimeTask[] };
             setTasks(list.tasks);
             toast.message("任务已开始", { description: `任务编号 ${payload.taskId}`, ...workbenchMessageOptions.success });
+        } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : String(cause), workbenchMessageOptions.error);
+        } finally {
+            if (!signal.aborted) setBusy(null);
+        }
+    };
+
+    const applySettings = async () => {
+        if (!draft) return;
+        setBusy("serve");
+        try {
+            await request("/api/tela/serve", { method: "POST", body: JSON.stringify(draft) });
+            await syncTelaChannel(draft.profile);
+            await loadServe();
+            toast.message("正在应用运行配置，模型加载需要一些时间", workbenchMessageOptions.success);
         } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : String(cause), workbenchMessageOptions.error);
         } finally {
@@ -191,9 +277,13 @@ export function ConfigTela({ signal }: { signal: AbortSignal }) {
 
     const tela = status?.tela;
     const installTask = activeTask(task => task.kind === "tela");
+    const serveState = serve?.serve;
+    const currentProfileLabel = serve?.profiles.find(item => item.id === serveState?.settings.profile)?.label ?? serveState?.settings.profile ?? "未启动";
+    const currentPresetLabel = serve?.presets.find(item => item.id === serveState?.settings.preset)?.label ?? serveState?.settings.preset ?? "";
+    const dirty = Boolean(draft && serve?.settings && JSON.stringify(draft) !== JSON.stringify(serve.settings));
 
     return (
-        <div className="space-y-6 text-sm">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 text-sm sm:p-6 lg:px-8">
             <div>
                 <div className="flex items-center gap-2 font-semibold">
                     <Cpu aria-hidden className="size-4" />
@@ -255,6 +345,58 @@ export function ConfigTela({ signal }: { signal: AbortSignal }) {
                         </div>
                     ) : null}
                 </div>
+            </div>
+
+            <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-semibold">运行配置</div>
+                    <div className="text-xs text-stone-500">
+                        {serveState?.status === "loading" ? "正在加载模型…" : serveState?.status === "ready" ? `当前：${currentProfileLabel} · ${currentPresetLabel}` : "未启动"}
+                    </div>
+                </div>
+                <div className="mt-1 text-xs text-stone-500">应用后会重启 tela 并重新加载权重，正在生成的任务会中断。预算保持 auto 时由 tela 自行判断。</div>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1.5 text-xs font-medium">
+                        运行档位
+                        <Select value={draft?.profile} onValueChange={value => setDraft(item => item ? { ...item, profile: value } : item)}>
+                            <SelectTrigger aria-label="运行档位" className="w-full"><SelectValue placeholder="选择档位" /></SelectTrigger>
+                            <SelectContent>{(serve?.profiles ?? []).map(profile => <SelectItem key={profile.id} value={profile.id}>{profile.label}</SelectItem>)}</SelectContent>
+                        </Select>
+                    </label>
+                    <label className="grid gap-1.5 text-xs font-medium">
+                        管线预设
+                        <Select value={draft?.preset} onValueChange={value => setDraft(item => item ? { ...item, preset: value } : item)}>
+                            <SelectTrigger aria-label="管线预设" className="w-full"><SelectValue placeholder="选择预设" /></SelectTrigger>
+                            <SelectContent>{(serve?.presets ?? []).map(preset => <SelectItem key={preset.id} value={preset.id}>{preset.label}</SelectItem>)}</SelectContent>
+                        </Select>
+                    </label>
+                    <label className="grid gap-1.5 text-xs font-medium">
+                        显存预算
+                        <Select value={draft?.vramBudget} onValueChange={value => setDraft(item => item ? { ...item, vramBudget: value } : item)}>
+                            <SelectTrigger aria-label="显存预算" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>{VRAM_OPTIONS.map(value => <SelectItem key={value} value={value}>{value === "auto" ? "auto（由 tela 判断）" : value}</SelectItem>)}</SelectContent>
+                        </Select>
+                    </label>
+                    <label className="grid gap-1.5 text-xs font-medium">
+                        内存预算
+                        <Select value={draft?.ramBudget} onValueChange={value => setDraft(item => item ? { ...item, ramBudget: value } : item)}>
+                            <SelectTrigger aria-label="内存预算" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>{RAM_OPTIONS.map(value => <SelectItem key={value} value={value}>{value === "auto" ? "auto（由 tela 判断）" : value}</SelectItem>)}</SelectContent>
+                        </Select>
+                    </label>
+                    <label className="grid gap-1.5 text-xs font-medium sm:col-span-2">
+                        spill 目录
+                        <Input className="text-sm!" value={draft?.spillDir ?? ""} onChange={event => setDraft(item => item ? { ...item, spillDir: event.target.value } : item)} placeholder="留空使用 tela 默认，建议指向 SSD" />
+                    </label>
+                </div>
+                <div className="mt-3 flex items-center gap-2">
+                    <Button type="button" size="sm" disabled={!draft || !dirty || Boolean(busy) || Boolean(installTask)} onClick={() => void applySettings()}>
+                        {busy === "serve" ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
+                        应用并重启
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" disabled={!draft || Boolean(busy)} onClick={() => setDraft(serve?.settings ?? null)}>还原</Button>
+                </div>
+                {serveState?.error ? <div className="mt-2 text-xs text-amber-600 dark:text-amber-400">{serveState.error}</div> : null}
             </div>
 
             <div>

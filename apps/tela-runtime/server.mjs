@@ -15,7 +15,7 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
-import { mkdir, readdir, rename, rm, stat, statfs } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
@@ -85,6 +85,129 @@ const run = (command, commandArgs, options = {}) =>
         child.on("error", rejectPromise);
         child.on("close", code => resolvePromise({ code, stdout, stderr }));
     });
+
+/**
+ * 画布可切换的两个运行档位：INT4 出图快、占用小；INT8 质量高、需要更多显存与内存。
+ * 切换档位会重启 tela serve，checkpoint、文本编码器和量化方式一起换，避免不匹配。
+ */
+const TELA_PORT = Number(argValue("tela-port", process.env.TELA_PORT || 8765));
+const PROFILES = {
+    int4: {
+        label: "INT4 快速",
+        checkpoint: "minimax-h3-fl2va-int4.safetensors",
+        textEncoder: "qwen3vl_32b_minimax_h3_int4.safetensors",
+        textQuant: "w4a8",
+    },
+    int8: {
+        label: "INT8 高质量",
+        checkpoint: "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        textEncoder: "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        textQuant: "int8",
+    },
+};
+
+/**
+ * 管线预设：切换 LoRA 加速档位。tela 的 LoRA 是启动参数，切换预设同样要重启服务；
+ * 预设只对当前启动的视频模型生效，换到其他模型时 LoRA 可能不匹配。
+ */
+const PRESETS = {
+    native: { label: "原生（不加速）", lora: null, steps: null, shift: null },
+    // 8 步加速 LoRA 的官方配方是 euler + shift 6/3，用默认 12/3 画质会打折。
+    turbo8: { label: "8 步加速", lora: "minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors:1.0:branch", steps: 8, shift: "6/3" },
+    turbo4: { label: "4 步极速", lora: "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors:1.0:branch", steps: 4, shift: "12/3" },
+    pika6: { label: "Pika 6 步", lora: "pika_h3_flex_fl2va_v1_bf16.safetensors:1.0:branch", steps: 6, shift: "12/3" },
+};
+
+/** 运行配置存在 runtime/tela/serve.json，重启后沿用上次选择。 */
+const SERVE_CONFIG = join(RUNTIME_ROOT, "serve.json");
+const DEFAULT_SETTINGS = { profile: "int4", preset: "turbo8", vramBudget: "auto", ramBudget: "auto", spillDir: "" };
+
+const readSettings = async () => {
+    try {
+        return { ...DEFAULT_SETTINGS, ...JSON.parse(await readFile(SERVE_CONFIG, "utf8")) };
+    } catch {
+        return { ...DEFAULT_SETTINGS };
+    }
+};
+
+const writeSettings = (settings) => writeFile(SERVE_CONFIG, `${JSON.stringify(settings, null, 2)}\n`);
+
+/** 当前 tela serve 进程；由本服务托管，切换档位或预设时重启。 */
+let serve = { child: null, settings: { ...DEFAULT_SETTINGS }, status: "stopped", error: null, startedAt: null };
+
+const waitServeReady = async (timeoutMs) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        try {
+            const response = await fetch(`http://127.0.0.1:${TELA_PORT}/health`);
+            if (response.ok) return true;
+        } catch {
+            // 还在加载，继续等。
+        }
+        await new Promise(resolvePromise => setTimeout(resolvePromise, 1000));
+    }
+    return false;
+};
+
+const stopServe = async () => {
+    const child = serve.child;
+    if (!child) return;
+    serve.child = null;
+    serve.status = "stopped";
+    await new Promise(resolvePromise => {
+        const timer = setTimeout(resolvePromise, 5000);
+        child.once("close", () => { clearTimeout(timer); resolvePromise(); });
+        if (isWindows) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+        else child.kill("SIGTERM");
+    });
+};
+
+const startServe = async (settings) => {
+    const config = PROFILES[settings.profile];
+    if (!config) throw new Error(`未知档位：${settings.profile}`);
+    const preset = PRESETS[settings.preset];
+    if (!preset) throw new Error(`未知预设：${settings.preset}`);
+    if (!existsSync(TELA_EXE)) throw new Error("尚未安装 tela，请先在设置页安装");
+    await stopServe();
+    const occupied = await fetch(`http://127.0.0.1:${TELA_PORT}/health`).then(() => true).catch(() => false);
+    if (occupied) throw new Error(`端口 ${TELA_PORT} 已被其他 tela 进程占用，请先关闭它`);
+    const telaArgs = [
+        "serve",
+        "--checkpoint", config.checkpoint,
+        "--spark", "on",
+        "--quant", `text=${config.textQuant}`,
+        "--text-encoder", config.textEncoder,
+        "--listen", `127.0.0.1:${TELA_PORT}`,
+    ];
+    if (preset.lora) telaArgs.push("--lora", preset.lora);
+    if (preset.steps) telaArgs.push("--steps", String(preset.steps));
+    if (preset.shift) telaArgs.push("--shift", preset.shift);
+    // 预算保持 auto 时不传，沿用 tela 自己的判断，避免把经验值写死。
+    if (settings.vramBudget && settings.vramBudget !== "auto") telaArgs.push("--vram-budget", settings.vramBudget);
+    if (settings.ramBudget && settings.ramBudget !== "auto") telaArgs.push("--ram-budget", settings.ramBudget);
+    if (settings.spillDir) telaArgs.push("--spill-dir", settings.spillDir);
+    serve = { child: null, settings, status: "loading", error: null, startedAt: Date.now() };
+    const child = spawn(TELA_EXE, telaArgs, {
+        cwd: RUNTIME_ROOT,
+        env: { ...process.env, TELA_MODELS: MODELS_DIR, TELA_CACHE: join(RUNTIME_ROOT, "cache") },
+        stdio: ["ignore", "pipe", "pipe"],
+    });
+    serve.child = child;
+    child.stdout.on("data", chunk => process.stdout.write(`[tela] ${chunk}`));
+    child.stderr.on("data", chunk => process.stderr.write(`[tela] ${chunk}`));
+    child.on("exit", code => {
+        if (serve.child !== child) return;
+        serve.child = null;
+        serve.status = "stopped";
+        serve.error = code ? `tela 退出，代码 ${code}` : null;
+    });
+    const ready = await waitServeReady(180000);
+    if (serve.child === child) {
+        serve.status = ready ? "ready" : "failed";
+        if (!ready) serve.error = "启动超时，请查看 tela 日志";
+    }
+    return serve;
+};
 
 const telaVersion = async () => {
     if (!existsSync(TELA_EXE)) return null;
@@ -251,6 +374,37 @@ const server = createServer(async (request, response) => {
                 "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
             });
             response.end();
+            return;
+        }
+
+        if (url.pathname === "/api/tela/serve" && request.method === "GET") {
+            send(response, 200, {
+                ok: true,
+                port: TELA_PORT,
+                profiles: Object.entries(PROFILES).map(([id, item]) => ({ id, label: item.label })),
+                presets: Object.entries(PRESETS).map(([id, item]) => ({ id, label: item.label })),
+                settings: await readSettings(),
+                serve: { settings: serve.settings, status: serve.status, error: serve.error, startedAt: serve.startedAt },
+            });
+            return;
+        }
+
+        if (url.pathname === "/api/tela/serve" && request.method === "POST") {
+            const body = await readJson(request);
+            const current = await readSettings();
+            const settings = {
+                profile: body.profile ?? current.profile,
+                preset: body.preset ?? current.preset,
+                vramBudget: body.vramBudget ?? current.vramBudget,
+                ramBudget: body.ramBudget ?? current.ramBudget,
+                spillDir: body.spillDir ?? current.spillDir,
+            };
+            await writeSettings(settings);
+            startServe(settings).catch(error => {
+                serve.status = "failed";
+                serve.error = String(error.message || error);
+            });
+            send(response, 202, { ok: true, settings, status: "loading" });
             return;
         }
 

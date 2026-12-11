@@ -9,6 +9,9 @@ const IMAGE_KEYWORDS = ["seedream", "gpt-image", "image", "dall-e", "dalle", "im
  */
 export function guessCapability(name: string): ModelCapability {
     const value = name.toLowerCase();
+    // tela 的 checkpoint 用 minimax-h3 / seedvr2 命名，文件名里没有 video 关键词，按族名与后缀判断。
+    if (/minimax[-_]h3/.test(value)) return value.includes("image") ? "image" : "video";
+    if (value.includes("seedvr2")) return "video";
     if (VIDEO_KEYWORDS.some((keyword) => value.includes(keyword))) return "video";
     if (AUDIO_KEYWORDS.some((keyword) => value.includes(keyword))) return "audio";
     if (IMAGE_KEYWORDS.some((keyword) => value.includes(keyword))) return "image";
@@ -20,6 +23,8 @@ export function guessCapability(name: string): ModelCapability {
  * 新增模型或切换用途时，按名称和用途预选调用脚本。
  */
 export function defaultCallScriptId(name: string, capability: ModelCapability) {
+    // tela 本地模型走内置 tela 脚本，其余按服务商关键词选择。
+    if (/minimax[-_]h3|seedvr2/i.test(name)) return capability === "image" ? "tela-image" : "tela-video";
     if (capability === "image" && /gemini|nano[-_ ]?banana/i.test(name)) return "gemini-image";
     if (capability === "image" && /grok.*image/i.test(name)) return "grok-image";
     if (capability === "video" && /grok.*video/i.test(name)) return "grok-video-generations";

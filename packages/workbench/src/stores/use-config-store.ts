@@ -56,11 +56,33 @@ const OPENAI_BASE_URL = "https://api.openai.com";
 export const LOCAL_PROXY_PACKAGE = "@basketikun/canvas-proxy";
 export const DEFAULT_LOCAL_PROXY_URL = "http://127.0.0.1:23210";
 
+/**
+ * 首次使用时的默认渠道：直接指向本机 tela 服务，并预置最常用的生图与视频 checkpoint。
+ * 密钥填占位值，tela 未启用鉴权时不会校验；启用后可在渠道里改成 TELA_API_KEY。
+ */
+function createTelaChannel(): ModelChannel {
+    return {
+        id: "default",
+        name: "tela 本地",
+        baseUrl: "http://127.0.0.1:8765",
+        groups: [{
+            id: "default",
+            name: "本地模型",
+            apiKey: "local",
+            models: [
+                { name: "minimax-h3-image-int4.safetensors", capability: "image", scriptId: "tela-image" },
+                { name: "minimax-h3-fl2va-int4.safetensors", capability: "video", scriptId: "tela-video" },
+                { name: "minimax-h3-ref2va-int4.safetensors", capability: "video", scriptId: "tela-video" },
+            ],
+        }],
+    };
+}
+
 export const defaultConfig: AiConfig = {
     channelMode: "local",
     baseUrl: OPENAI_BASE_URL,
     apiKey: "",
-    channels: [{ id: "default", name: "默认渠道", baseUrl: "", groups: [] }],
+    channels: [createTelaChannel()],
     model: "",
     imageModel: "",
     videoModel: "",
@@ -284,7 +306,10 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
 
 export async function loadChannelConfig() {
     const saved = await channels.load();
-    const initial = saved === null ? await channels.save(defaultConfig.channels) : saved;
+    // 只有从未配置过渠道（没有地址、没有分组）时才补上 tela 默认渠道，已有配置不动。
+    const initial = !saved || !saved.length || (saved.length === 1 && !saved[0].baseUrl && !saved[0].groups.length)
+        ? await channels.save(defaultConfig.channels)
+        : saved;
     useConfigStore.setState((state) => ({ config: withChannels(state.config, initial.map(createModelChannel)) }));
     void importChannelFromUrl();
 }
