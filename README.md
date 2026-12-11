@@ -90,6 +90,17 @@ powershell -ExecutionPolicy Bypass -File scripts/tela-up.ps1
 
 脚本会打开四个窗口：运行时服务（`127.0.0.1:23211`）、tela 服务（`127.0.0.1:8765`）、本地代理（`127.0.0.1:23210`）、画布前端（`127.0.0.1:3100`）。还没安装 tela 时会只启动前三个里的运行时服务、代理和画布，装完再重跑即可。
 
+### 命令行直接使用
+
+不想开画布、只想敲命令时，用包装脚本，它会自动带上项目内的模型与缓存目录：
+
+```powershell
+scripts\tela.cmd doctor
+scripts\tela.cmd render --checkpoint minimax-h3-image-int4.safetensors --prompt "a red apple" --size 1024x1024 -o out.png
+```
+
+整套东西都在仓库内：可执行文件在 `runtime/tela/bin`，模型在 `runtime/tela/models`，缓存与输出在 `runtime/tela/cache`、`runtime/tela/output`。项目不依赖任何外部安装目录，`runtime/` 删掉重装即可。
+
 ### 画布内配置
 
 在「配置」里新增一个渠道：
