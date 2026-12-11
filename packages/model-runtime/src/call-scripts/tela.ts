@@ -74,13 +74,14 @@ const imageBody = String.raw`const { model, prompt, images, apiKey, options, uti
 ${failHelper}
 const { size } = options;
 const fields = { model, prompt, response_format: "b64_json" };
-// tela 要求显式尺寸为 32 的倍数，其余情况交给服务端按模型默认值处理。
+// tela 要求显式尺寸为 32 的倍数，不是时向上补齐，避免界面按 16 对齐时直接报错。
 if (size) {
     const [width, height] = size.split("x").map(Number);
-    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width % 32 || height % 32) {
-        throw new Error("tela 需要 32 的倍数尺寸");
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+        throw new Error("tela 需要有效的尺寸");
     }
-    fields.size = size;
+    const align = (value) => Math.ceil(value / 32) * 32;
+    fields.size = `${align(width)}x${align(height)}`;
     // 8MP 以上开启稀疏注意力，小图开启反而增加调度开销。
     if (width * height >= 8000000) {
         fields.options = ["spark=on"];
