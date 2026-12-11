@@ -9,10 +9,10 @@ const failHelper = `function fail(payload, fallback) {
 
 // tela 的 MiniMax-H3 只接受 17k+5 帧（24fps）；这里按同一规则向上取整，避免服务端静默改写时长。
 const framesHelper = `${failHelper}
-// 17k+5 帧换算：3s→73、5s→124、10s→243、15s→362，最大 651。
+// 17k+5 帧换算：按最近的网格取整，3s→73、5s→124、10s→243、15s→362，最大 651。
 function framesFor(seconds) {
     const target = Math.max(1, Math.round(seconds * 24));
-    const k = Math.min(38, Math.max(1, Math.ceil((target - 5) / 17)));
+    const k = Math.min(38, Math.max(1, Math.round((target - 5) / 17)));
     return 17 * k + 5;
 }`;
 
@@ -47,9 +47,12 @@ form.set("audio", generateAudio ? "generate" : "none");
 // 稀疏注意力在长视频与高分图上收益明显，tela 侧默认开启更省显存。
 form.append("options", "spark=on");
 ${extraOptions.map(option => `form.append("options", ${JSON.stringify(option)});`).join("\n")}
-// 第一张参考图作为主图，其余按 ref 追加；tela 的参考顺序即 <Picture K> 的编号顺序。
+// 视频接口用 ref / first_frame / last_frame，tela 不接受 image。
+// 首尾帧模型（fl2va）第一张作首帧、第二张作尾帧；参考换人（ref2va）与其余图按 ref 追加。
+const isRefModel = /ref2va/i.test(model);
 for (let index = 0; index < images.length; index += 1) {
-    form.append(index === 0 ? "image" : "ref", await utils.toBlob(images[index]), "ref" + index + ".png");
+    const field = isRefModel || index > 1 ? "ref" : index === 0 ? "first_frame" : "last_frame";
+    form.append(field, await utils.toBlob(images[index]), "ref" + index + ".png");
 }
 for (let index = 0; index < videos.length; index += 1) {
     form.append("video", await utils.toBlob(videos[index]), "ref" + index + ".mp4");
