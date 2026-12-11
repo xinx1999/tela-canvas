@@ -240,6 +240,19 @@ export function encodeGroupModel(groupId: string, model: string) {
     return `${groupId}${GROUP_MODEL_SEPARATOR}${model}`;
 }
 
+/** 按视频模式挑选对应模型：首尾帧用 fl2va，全能参考用 ref2va；没有匹配时保持原选择。 */
+export function videoModelForMode(channels: ModelChannel[], current: string, mode: string) {
+    const want = mode === "reference" ? "ref2va" : "fl2va";
+    if (current.toLowerCase().includes(want)) return current;
+    const options = channels.flatMap((channel) => channel.groups.flatMap((group) => group.models
+        .filter((model) => model.capability === "video" && model.name.toLowerCase().includes(want))
+        .map((model) => ({ group, model }))));
+    if (!options.length) return current;
+    const currentGroup = decodeGroupModel(current)?.groupId;
+    const target = options.find((item) => item.group.id === currentGroup) ?? options[0];
+    return encodeGroupModel(target.group.id, target.model.name);
+}
+
 export function decodeGroupModel(value: string) {
     const index = value.indexOf(GROUP_MODEL_SEPARATOR);
     if (index < 0) return null;

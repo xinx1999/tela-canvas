@@ -6,7 +6,7 @@ import { type CanvasTheme } from "@workbench/lib/canvas-theme";
 import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/generation-options";
 import { clampVideoSeconds, computeVideoSize, inferVideoRatio, parseAspectRatio, parseVideoResolution, readVideoDimensions, VIDEO_SECONDS_MAX, VIDEO_SECONDS_MIN, videoRatioOptions } from "@workbench/lib/media-size";
 import { ArrowLeftRight } from "lucide-react";
-import { type AiConfig } from "@workbench/stores/use-config-store";
+import { type AiConfig, videoModelForMode } from "@workbench/stores/use-config-store";
 
 const videoModeOptions = [
     { value: "frames", label: "首尾帧模式" },
@@ -24,13 +24,15 @@ export const videoSecondsRange = { min: VIDEO_SECONDS_MIN, max: VIDEO_SECONDS_MA
 
 type VideoSettingsPanelProps = {
     config: AiConfig;
-    onConfigChange: (key: "vquality" | "videoSize" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode", value: string) => void;
+    onConfigChange: (key: "vquality" | "videoSize" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode" | "videoModel", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
+    /** 当前实际使用的视频模型；画布节点传节点自己的模型，默认取全局 videoModel。 */
+    currentVideoModel?: string;
 };
 
-export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
+export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", currentVideoModel = config.videoModel }: VideoSettingsPanelProps) {
     const seconds = Number(clampVideoSeconds(config.videoSeconds || "6"));
     const videoMode = normalizeVideoModeValue(config.videoMode);
     const resolution = parseVideoResolution(config.vquality);
@@ -97,7 +99,12 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
             <SettingGroup title="模式" color={theme.node.muted}>
                 <div className="grid grid-cols-2 gap-2.5">
                     {videoModeOptions.map((item) => (
-                        <OptionPill key={item.value} selected={videoMode === item.value} theme={theme} onClick={() => onConfigChange("videoMode", item.value)}>
+                        <OptionPill key={item.value} selected={videoMode === item.value} theme={theme} onClick={() => {
+                            onConfigChange("videoMode", item.value);
+                            // 首尾帧用 fl2va、全能参考用 ref2va，模型跟着模式走。
+                            const next = videoModelForMode(config.channels, currentVideoModel, item.value);
+                            if (next !== currentVideoModel) onConfigChange("videoModel", next);
+                        }}>
                             {item.label}
                         </OptionPill>
                     ))}

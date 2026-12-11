@@ -17,7 +17,7 @@ function framesFor(seconds) {
 }`;
 
 const videoBody = (extraOptions: string[]) => String.raw`const { model, prompt, images, videos, audios, taskId, options, apiKey, utils } = params;
-const { seconds, size, generateAudio } = options;
+const { seconds, size, generateAudio, mode } = options;
 ${framesHelper}
 // taskId 为空时创建任务；有值时只查询一次，应用负责持续轮询与恢复。
 if (taskId) {
@@ -48,10 +48,10 @@ form.set("audio", generateAudio ? "generate" : "none");
 form.append("options", "spark=on");
 ${extraOptions.map(option => `form.append("options", ${JSON.stringify(option)});`).join("\n")}
 // 视频接口用 ref / first_frame / last_frame，tela 不接受 image。
-// 首尾帧模型（fl2va）第一张作首帧、第二张作尾帧；参考换人（ref2va）与其余图按 ref 追加。
-const isRefModel = /ref2va/i.test(model);
+// 全能参考模式或 ref2va 模型全部按 ref；首尾帧模式第一张作首帧、第二张作尾帧，其余按 ref。
+const referenceMode = mode === "reference" || /ref2va/i.test(model);
 for (let index = 0; index < images.length; index += 1) {
-    const field = isRefModel || index > 1 ? "ref" : index === 0 ? "first_frame" : "last_frame";
+    const field = referenceMode || index > 1 ? "ref" : index === 0 ? "first_frame" : "last_frame";
     form.append(field, await utils.toBlob(images[index]), "ref" + index + ".png");
 }
 for (let index = 0; index < videos.length; index += 1) {
