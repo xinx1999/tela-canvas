@@ -104,8 +104,14 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         const document = session.getSnapshot();
         const target = document.nodes.find((node) => node.id === nodeId);
         if (!target) return false;
-        const nodes = update(document.nodes);
-        if (nodes.find((node) => node.id === nodeId) === target) return false;
+        const updated = update(document.nodes);
+        if (updated.find((node) => node.id === nodeId) === target) return false;
+        // 结果写入时记下本次生成耗时，供节点展示；恢复轮询时以恢复时刻起算。
+        const request = generationRequestsRef.current.get(nodeId);
+        const generationMs = request ? Date.now() - request.startedAt : undefined;
+        const nodes = generationMs !== undefined
+            ? updated.map((node) => node.id === nodeId ? { ...node, metadata: { ...node.metadata, generationMs } } : node)
+            : updated;
         session.updateDocument(() => ({ nodes, connections: document.connections }), { source: { kind: "system", id: "generation" }, history: false });
         if (models.tasks && taskId) task.applied(taskId, signal);
         emitPluginEvent("result.applied", { projectId: session.projectId, kind, nodeIds: [nodeId], ...(taskId ? { taskId } : {}) });

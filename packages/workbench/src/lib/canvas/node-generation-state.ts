@@ -11,6 +11,8 @@ export type CanvasGenerationRequest = {
     mediaTarget?: { revision: number; type: string; originType?: string; slotId?: string };
     webVideoSubmissionId?: string;
     webVideoTask?: CanvasWebVideoTask;
+    /** 本次生成开始时间，用于在节点上显示耗时。 */
+    startedAt: number;
     release: () => void;
 };
 
@@ -43,7 +45,7 @@ export function startNodeGenerationRequest(requests: Map<string, CanvasGeneratio
     signal.addEventListener("abort", cancel, { once: true, signal: controller.signal });
     previous?.release();
     previous?.controller.abort();
-    requests.set(targetNodeId, { targetNodeId, originNodeId, runningNodeId: runningId, controller, release: () => signal.removeEventListener("abort", cancel) });
+    requests.set(targetNodeId, { targetNodeId, originNodeId, runningNodeId: runningId, controller, startedAt: Date.now(), release: () => signal.removeEventListener("abort", cancel) });
     return controller;
 }
 
