@@ -37,6 +37,8 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const count = Math.max(1, Math.floor(Math.abs(Number(config.count)) || 1));
     const activeSize = config.size || "auto";
     const transparentBackground = config.background === "transparent";
+    // tela 本地模型固定步数、不输出透明图，这里只做提示，不隐藏选项。
+    const telaModel = /minimax[-_]h3|seedvr2/i.test(config.imageModel || config.model || "");
     const selectedScale = inferMediaScale(activeSize);
     const selectedRatio = inferMediaRatio(activeSize);
     const dimensions = readMediaDimensions(activeSize, selectedScale, selectedRatio);
@@ -71,7 +73,10 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
         >
             {showTitle ? <div className="text-lg font-semibold">图像设置</div> : null}
             <div className="space-y-2.5">
-                <SettingTitle color={theme.node.muted}>质量</SettingTitle>
+                <div className="flex items-center justify-between gap-3">
+                    <SettingTitle color={theme.node.muted}>质量</SettingTitle>
+                    {telaModel ? <span className="text-xs" style={{ color: theme.node.muted, opacity: 0.75 }}>tela 本地模型不支持，按固定步数生成</span> : null}
+                </div>
                 <div className="grid grid-cols-3 gap-2.5 @min-[22rem]:grid-cols-6">
                     {qualityList.map((item) => (
                         <OptionPill key={item.value} selected={quality === item.value} theme={theme} onClick={() => onConfigChange("quality", item.value)}>
@@ -129,7 +134,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
             <div className="flex items-center gap-3">
                 <div className="shrink-0"><SettingTitle color={theme.node.muted}>透明背景</SettingTitle></div>
                 <span className="min-w-0 flex-1 text-xs @min-[22rem]:truncate" style={{ color: theme.node.muted, opacity: 0.75 }}>
-                    开启后生成无背景的透明图像（仅部分模型可用）
+                    {telaModel ? "tela 本地模型不支持透明背景" : "开启后生成无背景的透明图像（仅部分模型可用）"}
                 </span>
                 <span className="shrink-0" onMouseDown={(event) => event.stopPropagation()}>
                     <ParameterSwitch label="透明背景" checked={transparentBackground} onChange={(checked) => onConfigChange("background", checked ? "transparent" : "")} />

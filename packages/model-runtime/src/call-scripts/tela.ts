@@ -81,7 +81,7 @@ if (size) {
         throw new Error("tela 需要有效的尺寸");
     }
     const align = (value) => Math.ceil(value / 32) * 32;
-    fields.size = `${align(width)}x${align(height)}`;
+    fields.size = align(width) + "x" + align(height);
     // 8MP 以上开启稀疏注意力，小图开启反而增加调度开销。
     if (width * height >= 8000000) {
         fields.options = ["spark=on"];
