@@ -41,13 +41,16 @@
 | --- | --- |
 | `packages/model-runtime/src/call-scripts/tela.ts` | 三个内置调用脚本：生图、视频、视频 + 2× 放大 |
 | `packages/model-runtime/src/call-scripts/builtin.ts` | 注册上述脚本 |
+| `packages/workbench/src/components/layout/config-tela.tsx` | 「配置 → tela 运行时」设置页：安装升级、模型下载、状态检测 |
+| `apps/tela-runtime/` | 本地运行时服务（零依赖）+ [手动下载安装文档](apps/tela-runtime/README.md) |
 | `packages/workbench/public/icons/tela.svg` | 脚本图标 |
-| `scripts/tela-up.ps1` | 一键拉起 tela 服务、本地代理与画布前端 |
+| `scripts/tela-up.ps1` | 一键拉起运行时服务、tela 服务、本地代理与画布前端 |
+
+tela 本体与模型权重都不入库，统一放在仓库根目录的 `runtime/tela`（已在 `.gitignore` 中忽略）。
 
 ### 前置条件
 
 - Windows 或 Linux，NVIDIA RTX 30 / 40 / 50 系列（`sm_86` / `sm_89` / `sm_120`）
-- 已安装 tela 并下载权重，`tela doctor` 能列出模型
 - Node 22+，`ffmpeg` / `ffprobe` 在 `PATH` 中
 
 ### 安装依赖（Windows 注意事项）
@@ -60,14 +63,32 @@ npm_config_registry=https://registry.npmmirror.com pnpm install --filter "@infin
 - Windows 上默认的符号链接方式容易报 `ERR_PNPM_EBUSY`，用 `node-linker=hoisted` 走扁平目录可绕开。
 - 仓库声明 `packageManager: pnpm@12.6.0`，本机 pnpm 版本较低时加 `--config.manage-package-manager-versions=false`，否则它会去下载托管版本并因路径问题启动失败。
 
+### 安装 tela 与模型
+
+有两条路，任选：
+
+**A. 用设置页（推荐）**
+
+```bash
+node apps/tela-runtime/server.mjs
+```
+
+然后打开画布「配置 → tela 运行时」，点「安装 tela」，再按需下载模型。浏览器本身写不了磁盘，所以下载、解压、断点续传都由这个本地服务完成，页面只负责发指令和显示进度。
+
+**B. 手动下载**
+
+按 [`apps/tela-runtime/README.md`](apps/tela-runtime/README.md) 操作：里面有发行包直链、CDN 被拦时的绕法、ModelScope 模型直链格式、完整文件清单与体积，以及 8GB 显存的最小组合。
+
+模型来源：<https://www.modelscope.cn/models/leisongde/tela/tree/master/telamodels>
+
 ### 启动
 
 ```powershell
-# 仓库根目录；可用 -Checkpoint / -TelaExe / -Models 覆盖默认值
+# 仓库根目录；可用 -Checkpoint / -RuntimeRoot 覆盖默认值
 powershell -ExecutionPolicy Bypass -File scripts/tela-up.ps1
 ```
 
-脚本会打开三个窗口：tela 服务（默认 `127.0.0.1:8765`）、本地代理（`127.0.0.1:23210`）、画布前端（`127.0.0.1:3100`）。
+脚本会打开四个窗口：运行时服务（`127.0.0.1:23211`）、tela 服务（`127.0.0.1:8765`）、本地代理（`127.0.0.1:23210`）、画布前端（`127.0.0.1:3100`）。还没安装 tela 时会只启动前三个里的运行时服务、代理和画布，装完再重跑即可。
 
 ### 画布内配置
 

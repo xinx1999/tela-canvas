@@ -1,4 +1,4 @@
-import { Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, X } from "lucide-react";
+import { Bot, CircleAlert, Cpu, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, X } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -22,12 +22,14 @@ import { ConfigObjectStorage } from "./config-object-storage";
 import { ConfigPlugins } from "./config-plugins";
 import { ConfigPreferences } from "./config-preferences";
 import { ConfigPromptSources } from "./config-prompt-sources";
+import { ConfigTela } from "./config-tela";
 import styles from "./app-config-modal.module.css";
 
 type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal }) => ReactNode };
 const allTabs: SettingsTab[] = [
     { id: "builtin:channels", title: "渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
     { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
+    { id: "builtin:tela", title: "tela 运行时", icon: <Cpu className="size-[18px]" />, page: true, Content: ConfigTela },
     { id: "builtin:plugins", title: "插件", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
     { id: "builtin:appearance", title: "外观", icon: <Palette className="size-[18px]" />, Content: ConfigAppearance },
     { id: "builtin:local-proxy", title: "本地代理", icon: <Network className="size-[18px]" />, hidden: network.kind !== "browser", Content: ConfigLocalProxy },

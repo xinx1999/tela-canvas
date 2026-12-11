@@ -14,3 +14,6 @@ apps/web/dist
 **/dist
 packages/workbench/public/plugins
 apps/cli/agent-instructions.md
+
+# tela 运行时：可执行文件与模型权重都由设置页下载，不入库
+runtime/
