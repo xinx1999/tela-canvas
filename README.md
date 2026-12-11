@@ -44,7 +44,8 @@
 | `packages/workbench/src/components/layout/config-tela.tsx` | 「配置 → tela 运行时」设置页：安装升级、模型下载、状态检测 |
 | `apps/tela-runtime/` | 本地运行时服务（零依赖）+ [手动下载安装文档](apps/tela-runtime/README.md) |
 | `packages/workbench/public/icons/tela.svg` | 脚本图标 |
-| `scripts/tela-up.ps1` | 一键拉起运行时服务、tela 服务、本地代理与画布前端 |
+| `scripts/tela-up.ps1` | 一键拉起运行时服务、本地代理与画布，并由运行时服务托管 tela |
+| `scripts/tela.cmd` | 命令行直接调用 tela，自动带上项目内的模型与缓存目录 |
 
 tela 本体与模型权重都不入库，统一放在仓库根目录的 `runtime/tela`（已在 `.gitignore` 中忽略）。
 
@@ -63,32 +64,38 @@ npm_config_registry=https://registry.npmmirror.com pnpm install --filter "@infin
 - Windows 上默认的符号链接方式容易报 `ERR_PNPM_EBUSY`，用 `node-linker=hoisted` 走扁平目录可绕开。
 - 仓库声明 `packageManager: pnpm@12.6.0`，本机 pnpm 版本较低时加 `--config.manage-package-manager-versions=false`，否则它会去下载托管版本并因路径问题启动失败。
 
-### 安装 tela 与模型
+### 首次启动与安装
 
-有两条路，任选：
+在仓库根目录跑一次：
 
-**A. 用设置页（推荐）**
-
-```bash
-node apps/tela-runtime/server.mjs
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/tela-up.ps1
 ```
 
-然后打开画布「配置 → tela 运行时」，点「安装 tela」，再按需下载模型。浏览器本身写不了磁盘，所以下载、解压、断点续传都由这个本地服务完成，页面只负责发指令和显示进度。
+还没安装 tela 时，脚本只会启动运行时服务（`127.0.0.1:23211`）、本地代理（`127.0.0.1:23210`）和画布（`127.0.0.1:3100`）。打开画布后进「配置 → tela 运行时」：
 
-**B. 手动下载**
+1. 点「安装 tela」，等状态变成已安装；
+2. 下载模型，至少选生图或视频其中一套（见下方「模型清单」）；
+3. 回到「运行配置」，点「应用并重启」，等 tela 就绪。
+
+之后再启动用同一条命令即可，tela 由运行时服务托管，日志与运行时服务在同一窗口。也可以用 `-Profile int8` 以 INT8 高质量档位启动，或用 `-RuntimeRoot` 指定其他运行时目录。
+
+**手动下载**
 
 按 [`apps/tela-runtime/README.md`](apps/tela-runtime/README.md) 操作：里面有发行包直链、CDN 被拦时的绕法、ModelScope 模型直链格式、完整文件清单与体积，以及 8GB 显存的最小组合。
 
 模型来源：<https://www.modelscope.cn/models/leisongde/tela/tree/master/telamodels>
 
-### 启动
+### 模型清单
 
-```powershell
-# 仓库根目录；可用 -Checkpoint / -RuntimeRoot 覆盖默认值
-powershell -ExecutionPolicy Bypass -File scripts/tela-up.ps1
-```
+ModelScope 镜像并不完整，以下文件需要另外从 Hugging Face 镜像补齐（`hf-mirror.com` 可替换域名）：
 
-脚本会打开四个窗口：运行时服务（`127.0.0.1:23211`）、tela 服务（`127.0.0.1:8765`）、本地代理（`127.0.0.1:23210`）、画布前端（`127.0.0.1:3100`）。还没安装 tela 时会只启动前三个里的运行时服务、代理和画布，装完再重跑即可。
+| 用途 | 文件 | 说明 |
+| --- | --- | --- |
+| 生图 | `vae/ostris_h3_image_vae_fp16.safetensors` | 镜像里没有，生图必需 |
+| 2× 放大 | `diffusion_models/seedvr2_3b_int8_convrot.safetensors`、`vae/seedvr2_ema_vae_fp16.safetensors` | 镜像里没有，视频放大必需 |
+
+只出视频时，镜像里的 `minimax-h3-fl2va-int4` + `qwen3vl_32b_minimax_h3_int4` + 视频/音频 VAE 就够。
 
 ### 命令行直接使用
 
@@ -103,28 +110,26 @@ scripts\tela.cmd render --checkpoint minimax-h3-image-int4.safetensors --prompt 
 
 ### 画布内配置
 
-在「配置」里新增一个渠道：
+首次打开会内置一条「tela 本地」渠道（地址 `http://127.0.0.1:8765`），预置生图与两个视频模型，不用手动新建。切换 INT4 / INT8 档位时会自动同步渠道里的模型。
 
-| 配置项 | 值 |
-| --- | --- |
-| 服务地址 | `http://127.0.0.1:8765` |
-| 密钥 | 本地未启用鉴权时随便填；启用后填 `TELA_API_KEY` 的值 |
-| 本地代理 | `http://127.0.0.1:23210`，**必须打开开关**，否则浏览器会被 CORS 拦 |
-| 模型名 | 与 `tela doctor` 列出的文件名一致，如 `minimax-h3-fl2va-int4.safetensors` |
-| 调用脚本 | 生图选「tela 本地生图」，视频选「tela 本地视频」或「tela 视频（2× 放大）」 |
+本机回环地址的请求会自动经 `23210` 代理转发，不需要手动打开代理开关；代理服务没启动时请求会失败。要连外部服务时，再在「本地代理」里配置。
+
+### 运行配置
+
+画布「配置 → tela 运行时 → 运行配置」可以切换 INT4 / INT8 档位、管线预设（原生 / 8 步 / 4 步 / Pika 6 步）以及显存、内存预算和 spill 目录。配置保存在 `runtime/tela/serve.json`，点「应用并重启」后重新加载权重，正在生成的任务会中断。
 
 ### 与通用 OpenAI 协议的差别
 
 - **帧数自动换算**：MiniMax-H3 只接受 `17k+5` 帧（24fps），脚本按 `3s→73`、`5s→124`、`10s→243`、`15s→362` 换算，避免服务端静默改写时长。
-- **参考图顺序**：第一张参考图作为主图，其余按 `ref` 追加，顺序即提示词里 `<Picture K>` 的编号。
+- **参考图顺序**：视频接口用 `ref` / `first_frame` / `last_frame`。首尾帧模型（fl2va）第一张作首帧、第二张作尾帧，其余按 `ref`；参考换人（ref2va）全部按 `ref`，顺序即提示词里 `<Picture K>` 的编号。
 - **串联放大**：「tela 视频（2× 放大）」会在生成后接 SeedVR2 做 2× 放大，需本机已放置 seedvr2 权重。
 - **稀疏注意力**：脚本内固定传 `spark=on`，长视频与高分图更省显存。
 
 ### 已知限制
 
 - 图片接口是同步的，大图生成期间没有进度回调，界面只显示等待状态；视频接口走异步任务，可轮询到真实进度。
-- 单卡串行执行：同时提交多个任务会排队，`10 秒视频约需 9 分钟`（RTX 5060 8GB 实测），提交前请留意耗时。
-- 切换模型会让 tela 重新加载权重（约 4–6 秒），显存较小的卡无法同时常驻多个模型。
+- 单卡串行执行：同时提交多个任务会排队。RTX 5060 8GB 实测 3 秒视频 INT4 4 步约 30 秒、INT8 8 步约 66 秒，10 秒视频按帧数比例增长。
+- 切换档位或模型会让 tela 重新加载权重（约 5–8 秒），显存较小的卡无法同时常驻多个模型。
 
 ## 赞助商
 
